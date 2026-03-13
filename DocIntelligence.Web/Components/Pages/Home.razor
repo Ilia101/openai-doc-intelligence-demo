@@ -1,0 +1,263 @@
+@* 
+ Author:  Ilia Margalitadze
+ Date:    2026-Mar-10
+
+ This file is a part of a sample playground project designed to share knowledge or some approaches
+ of using the technology. The author is not making any guarantees the project will work at a later
+ date or your environment, considering always changing technology landscape. You are free to use the
+ file or project in any capacity and assume all potential risks.
+ *@
+
+@page "/"
+
+@rendermode RenderMode.InteractiveServer
+
+@using Microsoft.AspNetCore.Components.Forms
+@using DocIntelligence.Core.Interfaces
+@using DocIntelligence.Core.Models
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+
+@inject IDocumentIntelligenceService DocService
+@inject IJSRuntime JS
+
+@implements IDisposable
+
+<PageTitle>Document Intelligence</PageTitle>
+
+<div class="di-page">
+    <section class="di-hero">
+        <h1 class="hero-title"><span class="hero-title-accent">Intelligent</span> Document Extraction</h1>
+        <p class="hero-sub">
+            Upload any document — invoice, contract, resume, ID, or report.<br />
+            AI classifies and extracts structured data in real time.
+        </p>
+    </section>
+
+    <section class="upload-section">
+        <div class="upload-card @(_isDragging ? "dragging" : "") @(_phase != ProcessingPhase.Idle && _phase != ProcessingPhase.Failed && _phase != ProcessingPhase.Complete ? "processing" : "")">
+
+            <InputFile id="fileInput"
+                       OnChange="OnFileSelected"
+                       accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.tiff,.doc,.docx"
+                       style="display:none" />
+
+            @if (_phase == ProcessingPhase.Idle || _phase == ProcessingPhase.Failed)
+            {
+                <div class="drop-zone"
+                     @ondragenter="OnDragEnter"
+                     @ondragleave="OnDragLeave"
+                     @ondragover:preventDefault
+                     @onclick="TriggerFilePicker">
+                    <div class="drop-icon">
+                        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <rect x="8" y="4" width="36" height="48" rx="3" stroke="currentColor" stroke-width="2.5"/>
+                            <path d="M44 4l12 12H44V4z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+                            <path d="M32 56v-16M32 56l-6-6M32 56l6-6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <p class="drop-title">Drop document here</p>
+                    <p class="drop-sub">or click to browse</p>
+                    <p class="drop-formats">PDF · PNG · JPG · WEBP · TIFF · BMP</p>
+
+                    @if (_phase == ProcessingPhase.Failed)
+                    {
+                        <div class="error-badge">
+                            <span>⚠ Processing failed — try again</span>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="processing-state">
+                    <div class="file-info">
+                        <span class="file-icon">@GetFileIcon()</span>
+                        <div class="file-meta">
+                            <span class="file-name">@_fileName</span>
+                            <span class="file-size">@FormatSize(_fileSize)</span>
+                        </div>
+                        @if (_phase != ProcessingPhase.Complete)
+                        {
+                            <button class="btn-cancel" @onclick="Cancel" title="Cancel">✕</button>
+                        }
+                        else
+                        {
+                            <button class="btn-new" @onclick="Reset">New Document</button>
+                        }
+                    </div>
+
+                    <div class="phase-track">
+                        <PhaseStep Phase="ProcessingPhase.Classifying"
+                                   Label="Classify"
+                                   CurrentPhase="_phase" />
+                        <div class="phase-connector"></div>
+                        <PhaseStep Phase="ProcessingPhase.Extracting"
+                                   Label="Extract"
+                                   CurrentPhase="_phase" />
+                        <div class="phase-connector"></div>
+                        <PhaseStep Phase="ProcessingPhase.Validating"
+                                   Label="Validate"
+                                   CurrentPhase="_phase" />
+                        <div class="phase-connector"></div>
+                        <PhaseStep Phase="ProcessingPhase.Complete"
+                                   Label="Done"
+                                   CurrentPhase="_phase" />
+                    </div>
+
+                    <div class="live-log" id="liveLog">
+                        @foreach (var msg in _logMessages)
+                        {
+                            <div class="log-line @(msg.IsError ? "log-error" : "")">
+                                <span class="log-phase">[@msg.Phase]</span>
+                                <span class="log-text">@msg.Text</span>
+                            </div>
+                        }
+                        @if (_phase != ProcessingPhase.Complete && _phase != ProcessingPhase.Failed)
+                        {
+                            <div class="log-cursor"></div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </section>
+
+    @if (_result != null)
+    {
+        <section class="results-section">
+            <ResultsPanel Result="_result" />
+        </section>
+    }
+
+</div>
+
+@code
+{
+    private ProcessingPhase     _phase    = ProcessingPhase.Idle;
+    private string              _fileName = string.Empty;
+    private long                _fileSize = 0;
+    private bool                _isDragging = false;
+    private ExtractionResult?   _result;
+    private CancellationTokenSource? _cts;
+
+    private record LogMessage(string Phase, string Text, bool IsError);
+    private readonly List<LogMessage> _logMessages = new();
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        
+        if (file == null)
+            return;
+
+        _fileName = file.Name;
+        _fileSize = file.Size;
+
+        await StartProcessing(file);
+    }
+
+    private async Task TriggerFilePicker()
+    {
+        if (_phase == ProcessingPhase.Idle || _phase == ProcessingPhase.Failed)
+            await JS.InvokeVoidAsync("triggerFileInput", "fileInput");
+    }
+
+    private void OnDragEnter() => _isDragging = true;
+    private void OnDragLeave() => _isDragging = false;
+
+    private async Task StartProcessing(IBrowserFile file)
+    {
+        _cts = new CancellationTokenSource();
+        _logMessages.Clear();
+        _result = null;
+        _phase  = ProcessingPhase.Uploading;
+
+        StateHasChanged();
+
+        try
+        {
+            const long maxSize = 20 * 1024 * 1024;
+            await using var stream = file.OpenReadStream(maxSize, _cts.Token);
+            using var ms = new MemoryStream();
+
+            await stream.CopyToAsync(ms, _cts.Token);
+
+            var upload = new DocumentUpload
+            {
+                FileName    = file.Name,
+                ContentType = file.ContentType,
+                Content     = ms.ToArray(),
+                SizeBytes   = file.Size
+            };
+
+            _phase = ProcessingPhase.Classifying;
+
+            StateHasChanged();
+
+            _result = await DocService.ProcessAsync(upload, async chunk =>
+            {
+                _phase = chunk.Phase;
+                _logMessages.Add(new LogMessage(
+                    chunk.Phase.ToString(),
+                    chunk.Content,
+                    chunk.IsError));
+
+                await InvokeAsync(async () =>
+                {
+                    StateHasChanged();
+                    await JS.InvokeVoidAsync("scrollLogToBottom", "liveLog");
+                });
+            }, _cts.Token);
+
+            _phase = ProcessingPhase.Complete;
+        }
+        catch (OperationCanceledException)
+        {
+            _phase = ProcessingPhase.Idle;
+            _logMessages.Clear();
+        }
+        catch (Exception ex)
+        {
+            _phase = ProcessingPhase.Failed;
+            _logMessages.Add(new LogMessage("Error", ex.Message, true));
+        }
+
+        StateHasChanged();
+    }
+
+    private void Cancel()
+    {
+        _cts?.Cancel();
+        Reset();
+    }
+
+    private void Reset()
+    {
+        _phase    = ProcessingPhase.Idle;
+        _result   = null;
+        _fileName = string.Empty;
+        _fileSize = 0;
+        _logMessages.Clear();
+        _isDragging = false;
+
+        StateHasChanged();
+    }
+
+    private string GetFileIcon() => _fileName.ToLower() switch
+    {
+        var f when f.EndsWith(".pdf")  => "📄",
+        var f when f.EndsWith(".png") || f.EndsWith(".jpg") || f.EndsWith(".jpeg") => "🖼",
+        var f when f.EndsWith(".doc") || f.EndsWith(".docx") => "📝",
+        _ => "📎"
+    };
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        _ when bytes < 1024         => $"{bytes} B",
+        _ when bytes < 1024 * 1024  => $"{bytes / 1024.0:F1} KB",
+        _                           => $"{bytes / (1024.0 * 1024):F1} MB"
+    };
+
+    public void Dispose() => _cts?.Dispose();
+}

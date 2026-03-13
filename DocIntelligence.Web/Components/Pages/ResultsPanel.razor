@@ -1,0 +1,133 @@
+@* 
+ Author:  Ilia Margalitadze
+ Date:    2026-Mar-10
+
+ This file is a part of a sample playground project designed to share knowledge or some approaches
+ of using the technology. The author is not making any guarantees the project will work at a later
+ date or your environment, considering always changing technology landscape. You are free to use the
+ file or project in any capacity and assume all potential risks.
+ *@
+
+@using DocIntelligence.Core.Models
+
+<div class="results-panel">
+    <div class="results-header">
+        <div class="results-title-row">
+            <div class="results-doc-type">
+                <span class="doc-type-badge @GetBadgeClass()">@Result.DocumentType</span>
+                <span class="confidence-bar-wrap" title="@($"Confidence: {Result.Confidence:P0}")">
+                    <span class="confidence-bar" style="width:@($"{Result.Confidence * 100:F0}%")"></span>
+                </span>
+                <span class="confidence-label">@($"{Result.Confidence:P0} confidence")</span>
+            </div>
+            <div class="results-meta">
+                <span class="meta-chip">
+                    <span class="meta-icon">⏱</span>
+                    @Result.Duration.TotalSeconds.ToString("F1")s
+                </span>
+                <span class="meta-chip">
+                    <span class="meta-icon">◈</span>
+                    @Result.Fields.Count fields extracted
+                </span>
+                <span class="meta-chip @(Result.IsValid ? "chip-ok" : "chip-warn")">
+                    @(Result.IsValid ? "✓ Valid" : $"⚠ {Result.Issues.Count} issue(s)")
+                </span>
+            </div>
+        </div>
+    </div>
+
+    @if (Result.Fields.Any())
+    {
+        <div class="fields-section">
+            <h3 class="section-title">Extracted Fields</h3>
+            <div class="fields-grid">
+                @foreach (var field in Result.Fields)
+                {
+                    <div class="field-card">
+                        <span class="field-name">@FormatFieldName(field.Key)</span>
+                        <span class="field-value">@field.Value</span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    @if (Result.Issues.Any())
+    {
+        <div class="issues-section">
+            <h3 class="section-title">Validation</h3>
+            <div class="issues-list">
+                @foreach (var issue in Result.Issues)
+                {
+                    <div class="issue-row issue-@issue.Severity.ToString().ToLower()">
+                        <span class="issue-icon">@GetIssueIcon(issue.Severity)</span>
+                        <span class="issue-field">@issue.Field</span>
+                        <span class="issue-message">@issue.Message</span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="validation-ok">
+            <span>✓</span> All validation rules passed
+        </div>
+    }
+
+    <details class="raw-section">
+        <summary>View raw JSON output</summary>
+        <pre class="raw-json">@GetJsonOutput()</pre>
+    </details>
+
+</div>
+
+@code {
+    [Parameter] public ExtractionResult Result { get; set; } = null!;
+
+    private string GetBadgeClass() => Result.DocumentType switch
+    {
+        DocumentType.Invoice       => "badge-invoice",
+        DocumentType.Contract      => "badge-contract",
+        DocumentType.Receipt       => "badge-receipt",
+        DocumentType.MedicalRecord => "badge-medical",
+        DocumentType.IdDocument    => "badge-id",
+        DocumentType.BankStatement => "badge-bank",
+        DocumentType.Resume        => "badge-resume",
+        DocumentType.Report        => "badge-report",
+        _                          => "badge-unknown"
+    };
+
+    private static string FormatFieldName(string name)
+    {
+        var result = System.Text.RegularExpressions.Regex.Replace(
+            name, "([A-Z])", " $1").Trim();
+        return result;
+    }
+
+    private static string GetIssueIcon(IssueSeverity severity) => severity switch
+    {
+        IssueSeverity.Error   => "✕",
+        IssueSeverity.Warning => "⚠",
+        IssueSeverity.Info    => "ℹ",
+        _                     => "·"
+    };
+
+    private string GetJsonOutput()
+    {
+        var obj = new Dictionary<string, object>
+        {
+            ["documentType"] = Result.DocumentType.ToString(),
+            ["confidence"]   = Result.Confidence,
+            ["fields"]       = Result.Fields,
+            ["issues"]       = Result.Issues.Select(i => new {
+                field    = i.Field,
+                message  = i.Message,
+                severity = i.Severity.ToString()
+            }),
+            ["durationSeconds"] = Result.Duration.TotalSeconds
+        };
+        return System.Text.Json.JsonSerializer.Serialize(obj,
+            new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+}

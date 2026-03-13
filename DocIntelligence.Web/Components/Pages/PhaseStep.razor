@@ -1,0 +1,63 @@
+@* 
+ Author:  Ilia Margalitadze
+ Date:    2026-Mar-10
+
+ This file is a part of a sample playground project designed to share knowledge or some approaches
+ of using the technology. The author is not making any guarantees the project will work at a later
+ date or your environment, considering always changing technology landscape. You are free to use the
+ file or project in any capacity and assume all potential risks.
+ *@
+
+@using System
+
+@using DocIntelligence.Core.Models
+
+<div class="phase-step @GetStepClass()">
+    <div class="phase-step-dot">
+        @if (IsComplete())
+        {
+            <span>✓</span>
+        }
+        else if (IsActive())
+        {
+            <span class="phase-spinner"></span>
+        }
+        else
+        {
+            <span>@GetIndex()</span>
+        }
+    </div>
+    <span class="phase-step-label">@Label</span>
+</div>
+
+@code {
+    [Parameter] public ProcessingPhase Phase { get; set; }
+    [Parameter] public string Label { get; set; } = string.Empty;
+    [Parameter] public ProcessingPhase CurrentPhase { get; set; }
+
+    private static readonly ProcessingPhase[] _order =
+    {
+        ProcessingPhase.Classifying,
+        ProcessingPhase.Extracting,
+        ProcessingPhase.Validating,
+        ProcessingPhase.Complete
+    };
+
+    private int GetIndex() => Array.IndexOf(_order, Phase) + 1;
+
+    private bool IsActive()  => CurrentPhase == Phase;
+
+    private bool IsComplete() => CurrentPhase == ProcessingPhase.Complete
+        || Array.IndexOf(_order, CurrentPhase) > Array.IndexOf(_order, Phase);
+
+    private string GetStepClass()
+    {
+        if (IsComplete())
+            return "step-done";
+
+        if (IsActive())
+            return "step-active";
+
+        return "step-idle";
+    }
+}
